@@ -536,10 +536,26 @@ from app.modules import 序锚点账 as _bf_mod_22
 
 
 @api.get("/核证/序锚点")
-def 取核证_22(键: str | None = None):
+def 取核证_22(键: str | None = None, 设备键: str | None = None):
+    键 = 键 or 设备键
     conn = 连接()
     try:
         return _bf_mod_22.查现场(conn, 键)
+    finally:
+        conn.close()
+
+
+@api.get("/核证/序锚点/审计")
+def 取锚点审计_22(设备键: str | None = None, 限: int = 200):
+    conn = 连接()
+    try:
+        return {
+            "kind": "seq-anchor",
+            "nn": "22",
+            "append_only": True,
+            "设备键": 设备键,
+            "审计": _bf_mod_22.审计(conn, 设备键, int(限 or 200)),
+        }
     finally:
         conn.close()
 

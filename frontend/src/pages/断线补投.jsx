@@ -15,6 +15,8 @@ export default function 断线补投() {
   const [账, set账] = useState([]);
   const [验, set验] = useState(null);
   const [口径, set口径] = useState("阻塞");
+  const [锚, set锚] = useState(null);
+  const [补洞票, set补洞票] = useState("");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -22,14 +24,16 @@ export default function 断线补投() {
 
   const 刷 = useCallback(async () => {
     try {
-      const [all, led, v] = await Promise.all([
+      const [all, led, v, a] = await Promise.all([
         get("/补投条"),
         get(`/缺口账?设备键=${encodeURIComponent(key)}`),
         get(`/补投序/校验?设备键=${encodeURIComponent(key)}`),
+        get(`/核证/序锚点?设备键=${encodeURIComponent(key)}`),
       ]);
       setRows(all.filter((r) => r.设备键 === key));
       set账(led || []);
       set验(v);
+      set锚(a);
       if (v && v.口径) set口径(v.口径);
     } catch (e) {
       setMsg("读取失败：" + e.message);
@@ -81,7 +85,16 @@ export default function 断线补投() {
     跑(() => post("/补投序/口径", { 设备键: key, 口径: k }), `口径已置为 ${k}`);
 
   const 补洞 = (n) =>
-    跑(() => post("/补投序/补洞", { 设备键: key, 序: n }), `序 ${n} 已人工补洞核销`);
+    跑(
+      () =>
+        post("/补投序/补洞", {
+          设备键: key,
+          序: n,
+          补洞票: 补洞票.trim() || undefined,
+          期望缺口哈希: 验?.缺口列表哈希 || undefined,
+        }),
+      (x) => `序 ${n} 已人工补洞核销（票 ${x.补洞票}；缺口哈希已随锚点续写）`,
+    );
 
   const 一键预置 = async (k) => {
     setBusy(true);
@@ -156,6 +169,14 @@ export default function 断线补投() {
         <span className="淡">一键 JSON 预置对照：</span>
         <button onClick={() => 一键预置("阻塞")} disabled={busy}>挖洞阻塞预置</button>
         <button onClick={() => 一键预置("跳过")} disabled={busy}>挖洞跳过预置</button>
+        <label className="淡">补洞票号</label>
+        <input
+          className="输入"
+          value={补洞票}
+          onChange={(e) => set补洞票(e.target.value)}
+          placeholder="留空自动生成（同一票号不得二次核销）"
+          data-testid="补洞票输入"
+        />
         {msg && <span className="讯" role="status">{msg}</span>}
       </div>
 
@@ -165,12 +186,23 @@ export default function 断线补投() {
           ⛔ 缺口序置顶（未处置 · 标红直到空洞令出现或人工补洞）
           <span className="缺口计数">{openGaps.length}</span>
         </div>
+        <div className="锚点链" data-testid="缺口置顶锚点链">
+          缺口置顶 → 序锚点：
+          {锚 && 锚.锚点编号 != null ? (
+            <b className={锚.valid ? "好" : "坏"}>
+              锚点 #{锚.锚点编号} · {锚.valid ? "valid" : "无效"} ·
+              缺口哈希 {String(锚.锚点缺口哈希 || "").slice(0, 12)}…
+            </b>
+          ) : (
+            <b className="坏">锚点缺失（缺行即整拒补洞 / 续补）</b>
+          )}
+        </div>
         {开口账.length === 0 ? (
           <div className="缺口空">当前无未处置缺口{验 ? `（校验 valid=${String(验.valid)}）` : ""}</div>
         ) : (
           <table className="红表">
             <thead>
-              <tr><th>缺口序</th><th>令号</th><th>来源</th><th>账状态</th><th>发现时</th><th>处置</th></tr>
+              <tr><th>缺口序</th><th>令号</th><th>来源</th><th>账状态</th><th>发现时</th><th>锚点</th><th>处置</th></tr>
             </thead>
             <tbody>
               {开口账.map((g) => (
@@ -180,6 +212,11 @@ export default function 断线补投() {
                   <td>{g.来源}</td>
                   <td className="坏">{g.状态}</td>
                   <td className="淡">{g.发现时}</td>
+                  <td className="淡" data-anchor-seq={g.序}>
+                    {锚 && 锚.锚点编号 != null
+                      ? <a href="#序锚点核证" className={锚.valid ? "好" : "坏"}>#{锚.锚点编号}</a>
+                      : <span className="坏">缺锚</span>}
+                  </td>
                   <td><button className="小钮" onClick={() => 补洞(g.序)}>人工补洞</button></td>
                 </tr>
               ))}
@@ -222,9 +259,65 @@ export default function 断线补投() {
               <span>全部缺口（含已隔离跳过，审计）</span>
               <b>{(验.全部缺口序列表 || []).map((n) => <序码 key={n} n={n} tone="灰" />)}</b>
             </div>
+            <div className="kv kv宽">
+              <span>序锚点（缺口哈希同源 · 补洞/续补前置）</span>
+              <b data-field="锚点">
+                {验.锚点编号 != null ? (
+                  <>
+                    锚点 #{验.锚点编号} · 期望下一序 {验.锚点期望下一序} ·
+                    哈希 <span className="序码 灰">{String(验.缺口列表哈希 || "").slice(0, 12)}</span> ·
+                    <span className={验.锚点有效 ? "好" : "坏"}>
+                      {验.锚点有效 ? " 一致" : " 不一致/缺失（禁止推进）"}
+                    </span>
+                    {验.补洞票有无 && <> · 最近补洞票 {验.补洞票}</>}
+                  </>
+                ) : (
+                  <span className="坏">缺口可查但锚点缺失 —— 补洞 / 续补一律整拒</span>
+                )}
+              </b>
+            </div>
           </div>
         ) : (
           <div className="淡">尚无校验结果（设备可能未入册）。</div>
+        )}
+      </section>
+
+      {}
+      <section className="校验口" id="序锚点核证" data-testid="锚点核证口">
+        <div className="校验口头">
+          <b>序锚点核证（与缺口置顶同屏对表）</b>
+          <span className="淡">GET /核证/序锚点?设备键={key}</span>
+          <button className="小钮" onClick={刷}>重验</button>
+        </div>
+        {锚 ? (
+          <div className="校验格">
+            <div className="kv"><span>设备键</span><b>{锚.设备键 || key}</b></div>
+            <div className="kv"><span>期望下一序</span><b>{锚.期望下一序 ?? "—"}</b></div>
+            <div className="kv"><span>补洞票有无</span><b className={锚.补洞票有无 ? "好" : "淡"}>{String(!!锚.补洞票有无)}</b></div>
+            <div className="kv"><span>valid</span><b className={锚.valid ? "好" : "坏"}>{String(锚.valid)}</b></div>
+            <div className="kv kv宽">
+              <span>缺口列表 / 现场缺口哈希</span>
+              <b>
+                {(锚.缺口列表 || []).length
+                  ? 锚.缺口列表.map((n) => <序码 key={n} n={n} tone="红" />)
+                  : <span className="好">[] 无缺口</span>}
+                <span className="淡"> · {锚.缺口哈希}</span>
+              </b>
+            </div>
+            <div className="kv kv宽">
+              <span>最新锚点行（追加-only 审计）</span>
+              <b>
+                {锚.锚点 ? (
+                  <>
+                    #{锚.锚点.编号} · {锚.锚点.状态} · 缺口哈希 {锚.锚点.缺口哈希} ·
+                    期望下一序 {锚.锚点.期望下一序} · 锚时 {锚.锚点.时刻}
+                  </>
+                ) : <span className="坏">无锚点行</span>}
+              </b>
+            </div>
+          </div>
+        ) : (
+          <div className="淡">尚无锚点核证结果。</div>
         )}
       </section>
 

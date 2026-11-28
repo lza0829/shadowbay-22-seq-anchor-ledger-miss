@@ -159,7 +159,7 @@ def 跑预置对照(k: 客, 名: str, 期望更大序送达: bool):
     print(f"\n=== JSON 预置对照：{名} ===")
     s, j = k.post("/演示/挖洞预置?名=" + urllib.parse.quote(名), {})
     if s != 200:
-        
+
         s, j = k.get("/演示/挖洞预置", "名=" + urllib.parse.quote(名))
     记录(s == 200, f"预置 {名} 可执行", str(s))
     run = j.get("运行", j)
@@ -171,13 +171,58 @@ def 跑预置对照(k: 客, 名: str, 期望更大序送达: bool):
     v = run.get("校验口", {})
     记录(v.get("缺口序列表") == [2] or 2 in v.get("全部缺口序列表", []),
          f"[{名}] 缺口序为 2", str(v.get("缺口序列表")))
-    
+
     key = run.get("设备键")
     s2, led = k.get("/缺口账", f"设备键={urllib.parse.quote(key)}")
     seqs = [x["序"] for x in led]
     记录(s2 == 200 and any(x == 2 for x in seqs), f"[{名}] 缺口账持久可查", str([(x['序'], x['状态']) for x in led]))
     记录(seqs == sorted(seqs), f"[{名}] 缺口账按序升序稳定", str(seqs))
+
+    # 序锚点：缺口可查即有锚点行；缺口列表哈希与现场同源；补洞/续补可核。
+    s3, 核 = k.get("/核证/序锚点", f"设备键={urllib.parse.quote(key)}")
+    记录(s3 == 200, f"[{名}] 核证口 HTTP 200", str(s3))
+    for f in ("设备键", "期望下一序", "缺口列表", "补洞票有无", "valid"):
+        记录(f in (核 or {}), f"[{名}] 核证口含字段 {f}")
+    记录(bool(核.get("缺口列表")) or bool(核.get("缺口序列表")), f"[{名}] 缺口可查")
+    记录(核.get("锚点编号") is not None, f"[{名}] 缺口可查即有锚点行", str(核.get("锚点编号")))
+    记录(核.get("锚点缺口哈希") == 核.get("缺口哈希") == v.get("缺口列表哈希"),
+         f"[{名}] 缺口列表哈希与锚点同源")
+
+    s4, 审 = k.get("/核证/序锚点/审计", f"设备键={urllib.parse.quote(key)}")
+    记录(s4 == 200 and len(审.get("审计", [])) > 0, f"[{名}] 锚点审计追加可查", f"{len((审 or {}).get('审计', []))} 行")
     return run
+
+
+def 抹锚点再续补对照(k: 客, 基线键: str):
+    print("\n=== 抹锚点后再续补：更大序是否送达可区分 ===")
+    key = "auto-wipe"
+    k.post("/设备册", {"设备键": key, "别名": "抹锚夹具"})
+    k.post("/设备册/断线", {"设备键": key})
+    for i in range(3):
+        k.post("/指令廊/下发", {"设备键": key, "动作": f"抹锚令{i}"})
+    k.post("/补投序/口径", {"设备键": key, "口径": "跳过"})
+    k.post("/补投序/挖洞", {"设备键": key, "序": 2, "方式": "隔离"})
+
+    s, 核 = k.get("/核证/序锚点", f"设备键={urllib.parse.quote(key)}")
+    记录(s == 200 and 核.get("锚点编号") is not None, "抹锚前缺口有锚点行", str(核.get("锚点编号")))
+
+    # 场景接口内部会抹锚并重连（外部直接删行不好经 HTTP 做），断言其结论。
+    s2, j = k.post("/演示/抹锚点再续补", {"口径": "跳过"})
+    记录(s2 == 200, "抹锚点再续补场景可执行", str(s2))
+    if s2 == 200:
+        a = j.get("断言", {})
+        for 项, val in a.items():
+            if isinstance(val, bool):
+                记录(val, f"[抹锚] {项}")
+        记录(j.get("基线", {}).get("更大序送达") is True, "[抹锚] 基线：锚点在，更大序送达")
+        记录(j.get("抹锚点", {}).get("更大序送达") is False, "[抹锚] 抹锚后：更大序未送达")
+        记录(j.get("抹锚点", {}).get("续补失败闭") is True, "[抹锚] 抹锚后续补失败闭")
+        记录(j.get("抹锚点", {}).get("补洞整拒") is True, "[抹锚] 抹锚后补洞整拒")
+        记录(
+            j.get("基线", {}).get("更大序送达") is True
+            and j.get("抹锚点", {}).get("更大序送达") is False,
+            "[抹锚] 更大序送达与否可区分",
+        )
 
 
 def 真实并发恰好一次(k: 客):
@@ -256,8 +301,15 @@ def 主():
         记录(b["断言"]["模式可区分"], "阻塞口径断言：更大序令未送达")
         记录(s["断言"]["模式可区分"], "跳出口径断言：更大序令已送达且审计在账")
 
-        
+        # 缺口置顶链到锚点 + 指令廊按序过滤与期望下一序一致
+        print("\n=== 缺口置顶链锚点 / 指令廊按序过滤 ===")
+        v = 校验五字段(k, b["设备键"])
+        s5, rows = k.get("/指令廊", f"设备键={urllib.parse.quote(b['设备键'])}&序={v['期望下一序']}")
+        记录(s5 == 200 and len(rows) == 1 and rows[0]["序"] == v["期望下一序"],
+             "指令廊按序过滤命中期望下一序", f"期望下一序={v['期望下一序']}")
+
         真实并发恰好一次(k)
+        抹锚点再续补对照(k, b["设备键"])
     finally:
         if proc is not None and proc.poll() is None:
             proc.terminate()

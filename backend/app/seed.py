@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS 序锚点账表 (
   时刻 TEXT NOT NULL DEFAULT '',
   载荷 TEXT NOT NULL DEFAULT '{}'
 );
+CREATE INDEX IF NOT EXISTS 序锚点账_设备_编号 ON 序锚点账表(设备键, 编号);
 
 CREATE TABLE IF NOT EXISTS 设备册 (
   设备键 TEXT PRIMARY KEY,
@@ -125,7 +126,13 @@ def 确保结构() -> None:
         列 = [r[1] for r in c.execute("PRAGMA table_info(指令廊)").fetchall()]
         if "序" not in 列:
             c.execute("ALTER TABLE 指令廊 ADD COLUMN 序 INTEGER")
+        锚列 = [r[1] for r in c.execute("PRAGMA table_info(序锚点账表)").fetchall()]
+        for 名 in ("设备键", "期望下一序", "缺口哈希", "补洞票", "状态"):
+            if 名 not in 锚列:
+                typ = "INTEGER" if 名 == "期望下一序" else "TEXT"
+                c.execute(f"ALTER TABLE 序锚点账表 ADD COLUMN {名} {typ}")
         c.executescript(补索引)
+        c.executescript("CREATE INDEX IF NOT EXISTS 序锚点账_设备_编号 ON 序锚点账表(设备键, 编号);")
         c.commit()
     finally:
         c.close()

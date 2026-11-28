@@ -326,6 +326,22 @@ th { color: var(--mute); font-weight: 600; font-size: 0.8rem; }
   font-size: 0.82rem;
 }
 .缺口空 { color: var(--mute); font-size: 0.9rem; padding: 0.3rem 0; }
+.锚点链 {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+  color: var(--mute);
+  margin: -0.15rem 0 0.6rem;
+  padding: 0.35rem 0.55rem;
+  border: 1px dashed var(--line);
+  background: rgba(127, 147, 168, 0.06);
+}
+.锚点链 b { font-family: var(--mono); font-weight: 700; }
+.锚点链 a { color: var(--steel); text-decoration: none; border-bottom: 1px dashed currentColor; }
+.锚点链 a.好 { color: var(--ok); }
+.锚点链 a.坏 { color: var(--bad); }
 .红表 th { color: #e89a8e; }
 .红行 td { border-bottom-color: rgba(227, 93, 74, 0.28); }
 
